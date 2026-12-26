@@ -12,7 +12,9 @@
 </style>
 <h1>Vasooli test call</h1>
 <p>You are <b>Ravi</b>, who runs Ravi Stores. An AI is calling for Sharma Traders. The invoice is fake.
-  Your voice is sent to Sarvam AI to be understood. Headphones work best.</p>
+  The call is recorded as proof and
+  your voice is sent to Sarvam AI to be understood. Headphones work best.</p>
+<p><a href="/ledger">See what was saved</a></p>
 <label>Language
   <select id="language">
     <option value="hi-IN">हिन्दी</option>
@@ -27,6 +29,7 @@
 <script>
 const $ = id => document.getElementById(id);
 let pc, mic, ping;
+const visitor = localStorage.visitor ??= crypto.randomUUID();
 
 function hangUp(text = "Call ended") {
   clearInterval(ping);
@@ -57,6 +60,7 @@ async function start() {
   conn.ontrack = e => { $("audio").srcObject = e.streams[0] ?? new MediaStream([e.track]); };
   const channel = conn.createDataChannel("chat");
   channel.onopen = () => { ping = setInterval(() => channel.readyState === "open" && channel.send("ping"), 1000); };
+  channel.onclose = () => conn === pc && hangUp();
   channel.onmessage = e => show(JSON.parse(e.data));
   conn.onconnectionstatechange = () => {
     if (conn !== pc) return;
@@ -74,7 +78,7 @@ async function start() {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sdp: conn.localDescription.sdp, type: conn.localDescription.type,
-                           request_data: { language: $("language").value } }),
+                           request_data: { language: $("language").value, visitor } }),
   });
   if (!res.ok) throw new Error(`Server returned ${res.status}`);
   await conn.setRemoteDescription(await res.json());

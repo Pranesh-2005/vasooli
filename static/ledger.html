@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vasooli: what was saved</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 1.05rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+  article { border: 1px solid #8886; border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
+  h2 { font-size: 1.15rem; margin: 0; }
+  audio { width: 100%; margin-top: .5rem; }
+</style>
+<h1>What was saved</h1>
+<p><a href="/call">Make another call</a>. Only calls made in this browser are shown.</p>
+<main id="list"><p>Loading…</p></main>
+<script>
+const LABELS = {
+  promise: "Promised to pay", dispute: "Disputes the bill", claims_paid: "Says it is already paid",
+  refusal: "Will not pay now", call_later: "Asked to be called later", handoff: "Wants to speak to the owner",
+  opt_out: "Asked for no more AI calls", wrong_person: "Wrong person", review: "Unclear: owner should check",
+};
+const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? "" });
+const visitor = localStorage.visitor ?? "";
+
+function card(c) {
+  const box = el("article");
+  const amount = c.amount ? ` ₹${c.amount.toLocaleString("en-IN")}` : "";
+  const due = c.due ? ` by ${new Date(c.due + "T00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}` : "";
+  box.append(el("h2", LABELS[c.kind] + amount + due));
+  box.append(el("p", `Invoice ${c.invoice}, called ${new Date(c.started.replace(" ", "T") + "Z").toLocaleString("en-IN")}`));
+  if (c.has_audio) {
+    const audio = Object.assign(el("audio"), { controls: true, preload: "none" });
+    const part = c.proof_to ? `#t=${c.proof_from},${c.proof_to}` : "";
+    audio.src = `/api/audio/${c.id}?visitor=${visitor}${part}`;
+    box.append(audio);
+  } else box.append(el("p", "No recording was saved for this call."));
+  const details = el("details");
+  details.append(el("summary", "Full conversation"));
+  for (const m of c.transcript) details.append(el("p", `${m.who === "ai" ? "AI" : "Buyer"}: ${m.text}`));
+  box.append(details);
+  return box;
+}
+
+fetch(`/api/ledger?visitor=${visitor}`)
+  .then(r => r.ok ? r.json() : Promise.reject(new Error(r.status)))
+  .then(rows => document.getElementById("list").replaceChildren(
+    ...(rows.length ? rows.map(card) : [el("p", "Nothing yet. Make a call first.")])))
+  .catch(() => document.getElementById("list").replaceChildren(el("p", "Could not load the list. Please refresh.")));
+</script>
+</html>

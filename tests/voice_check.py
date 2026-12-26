@@ -1,15 +1,18 @@
-"""Phones a running bot as a simulated buyer and measures what the caller hears.
+"""Phones a running bot as a simulated buyer, then checks the ledger and listens to the saved proof.
 
-Usage: python tests/voice_check.py [language ...]     (needs `python bot.py` running)
+Usage: python tests/voice_check.py hi-IN [promise|dispute|talkover]     (needs `python bot.py` running)
 """
 
 import asyncio
-import base64
 import fractions
+import io
 import json
 import os
 import sys
 import time
+import uuid
+import wave
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import aiohttp
@@ -20,13 +23,33 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).parent.parent
 load_dotenv(ROOT / ".env")
+sys.path.insert(0, str(ROOT))
+from voice import RATE as SPOKEN, speech
 URL = os.environ.get("BOT_URL", "http://localhost:7860")
 RATE, CHUNK, LOUD = 16000, 320, 300
 BUYER = {
-    "hi-IN": ("shubh_hi_customer", "हाँ जी, मैं रवि बोल रहा हूँ।", "एक मिनट, सुनिए। मैं बीस हज़ार रुपये अगले शुक्रवार को दे दूँगा।"),
-    "ta-IN": ("arun_ta_customer", "ஆமா, நான் ரவி தான் பேசுறேன்.", "ஒரு நிமிஷம், கேளுங்க. நான் இருபதாயிரம் ரூபாய் அடுத்த வெள்ளிக்கிழமை கொடுக்கிறேன்."),
-    "en-IN": ("shubh_en_recovery", "Yes, this is Ravi speaking.", "One minute, listen. I will pay twenty thousand rupees next Friday."),
+    "hi-IN": {
+        "voice": "shubh_hi_customer", "hello": "हाँ जी, मैं रवि बोल रहा हूँ।", "yes": "हाँ जी, बिल्कुल सही है।",
+        "promise": "एक मिनट, सुनिए। मैं बीस हज़ार रुपये अगले शुक्रवार को दे दूँगा।",
+        "dispute": "यह बिल गलत है, पाँच बोरी चावल कम आए थे।", "reason": "पाँच बोरी कम मिली थीं, पहले वह ठीक कीजिए।",
+    },
+    "ta-IN": {
+        "voice": "arun_ta_customer", "hello": "ஆமா, நான் ரவி தான் பேசுறேன்.", "yes": "ஆமாங்க, சரி தான்.",
+        "promise": "ஒரு நிமிஷம், கேளுங்க. நான் இருபதாயிரம் ரூபாய் அடுத்த வெள்ளிக்கிழமை கொடுக்கிறேன்.",
+        "dispute": "இந்த பில் தப்பு, அஞ்சு மூட்டை அரிசி குறைவா வந்துச்சு.", "reason": "அஞ்சு மூட்டை குறைவா இருந்துச்சு, முதல்ல அதை சரி பண்ணுங்க.",
+    },
+    "en-IN": {
+        "voice": "shubh_en_recovery", "hello": "Yes, this is Ravi speaking.", "yes": "Yes, that is correct.",
+        "promise": "One minute, listen. I will pay twenty thousand rupees next Friday.",
+        "dispute": "This bill is wrong, five bags of rice were missing.", "reason": "Five bags were short. Please fix that first.",
+    },
 }
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def next_friday() -> str:
+    today = datetime.now(IST).date()
+    return (today + timedelta((4 - today.weekday() - 1) % 7 + 1)).isoformat()
 
 
 class Mic(MediaStreamTrack):
@@ -53,28 +76,44 @@ class Mic(MediaStreamTrack):
         return frame
 
 
-async def speech(http, code, voice, text):
-    async with http.post(
-        "https://api.sarvam.ai/text-to-speech",
-        headers={"api-subscription-key": os.environ["SARVAM_API_KEY"]},
-        json={"text": text, "target_language_code": code, "model": "bulbul:v4-flash", "speaker": voice,
-              "speech_sample_rate": RATE, "output_audio_codec": "linear16"},
-    ) as r:
-        r.raise_for_status()
-        raw = base64.b64decode((await r.json())["audios"][0])
-    if raw[:4] == b"RIFF":
-        raw = raw[raw.index(b"data") + 8 :]
-    pcm = np.frombuffer(raw[: len(raw) // 2 * 2], np.int16)
+async def buyer_speech(http, code, voice, text):
+    pcm = np.frombuffer(await speech(http, code, voice, text, fixed=True), np.int16)
+    n = len(pcm) * RATE // SPOKEN  # 24 kHz to 16 kHz
+    pcm = np.interp(np.arange(n) * SPOKEN / RATE, np.arange(len(pcm)), pcm).astype(np.int16)
     loud = np.flatnonzero(np.abs(pcm.astype(int)) > LOUD)
     return pcm[loud[0] : loud[-1] + 1]  # exact speech, so delay is measured from the last sound
 
 
-async def call(code):
-    voice, hello, promise = BUYER[code]
-    result, log, heard = {"language": code}, [], {"last": 0.0}
+async def proof_text(http, code, row, visitor):
+    """What Saaras hears in the saved proof clip."""
+    async with http.get(f"{URL}/api/audio/{row['id']}", params={"visitor": visitor}) as r:
+        r.raise_for_status()
+        src = wave.open(io.BytesIO(await r.read()))
+    rate = src.getframerate()
+    src.setpos(min(int(row["proof_from"] * rate), src.getnframes()))
+    out = io.BytesIO()
+    with wave.open(out, "wb") as f:
+        f.setnchannels(1), f.setsampwidth(2), f.setframerate(rate)
+        pcm = np.frombuffer(src.readframes(int((row["proof_to"] - row["proof_from"]) * rate)), np.int16)
+        f.writeframes((pcm.reshape(-1, 2).sum(axis=1) // 2).astype(np.int16).tobytes())
+    form = aiohttp.FormData({"model": "saaras:v4", "mode": "transcribe", "language_code": code})
+    form.add_field("file", out.getvalue(), filename="proof.wav", content_type="audio/wav")
+    async with http.post("https://api.sarvam.ai/speech-to-text", data=form,
+                         headers={"api-subscription-key": os.environ["SARVAM_API_KEY"]}) as r:
+        r.raise_for_status()
+        return (await r.json())["transcript"]
+
+
+async def call(code, scenario):
+    buyer, visitor = BUYER[code], str(uuid.uuid4())
+    result, log, heard = {"language": code, "scenario": scenario}, [], {"last": 0.0}
     mic, pc = Mic(), RTCPeerConnection()
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
-        hello, promise = await asyncio.gather(speech(http, code, voice, hello), speech(http, code, voice, promise))
+        second = "dispute" if scenario == "dispute" else "promise"
+        third = "reason" if scenario == "dispute" else "yes"
+        hello, claim, last = await asyncio.gather(
+            *(buyer_speech(http, code, buyer["voice"], buyer[k]) for k in ("hello", second, third))
+        )
 
         @pc.on("track")
         def on_track(track):
@@ -93,7 +132,7 @@ async def call(code):
         channel.on("message", lambda m: log.append(json.loads(m)))
         pc.addTrack(mic)
         await pc.setLocalDescription(await pc.createOffer())
-        offer = {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type, "request_data": {"language": code}}
+        offer = {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type, "request_data": {"language": code, "visitor": visitor}}
         async with http.post(f"{URL}/api/offer", json=offer) as r:
             r.raise_for_status()
             answer = await r.json()
@@ -126,43 +165,63 @@ async def call(code):
     pinger = asyncio.create_task(ping())
     try:
         await bot_starts(time.monotonic())
-        await bot_quiet(1.2)
+        await bot_quiet(1.8)
         ended = await say(hello)
         started = await bot_starts(ended)
         result["reply_1_s"] = round(started - ended, 2)
         await asyncio.sleep(1)  # bot is mid-sentence: talk over it
-        talking, began = asyncio.create_task(say(promise)), time.monotonic()
+        talking, began = asyncio.create_task(say(claim)), time.monotonic()
         result["bot_was_talking"] = began - heard["last"] < 0.4
         result["stops_after_interrupt_s"] = round(await bot_quiet(0.5) - began, 2)
         ended = await talking
         result["reply_2_s"] = round(await bot_starts(ended) - ended, 2)
-        await bot_quiet(1.2)
-        await asyncio.sleep(0.5)
+        if scenario == "talkover":  # "yes" before the read-back is finished must not save
+            await asyncio.sleep(0.8)
+            cut = await say(last)
+            await asyncio.sleep(0.6)  # let the cut-off line go silent
+            await bot_starts(max(cut, time.monotonic()))
+        await bot_quiet(1.8)
+        async with aiohttp.ClientSession() as http, http.get(f"{URL}/api/ledger", params={"visitor": visitor}) as r:
+            result["saved_too_early"] = bool(await r.json())
+        ended = await say(last)
+        result["reply_3_s"] = round(await bot_starts(ended) - ended, 2)
+        await bot_quiet(1.5)
     except TimeoutError as e:
         result["FAILED"] = str(e)
     finally:
         pinger.cancel()
         await pc.close()
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as http:
+        for _ in range(16):
+            async with http.get(f"{URL}/api/ledger", params={"visitor": visitor}) as r:
+                rows = await r.json()
+            if rows and rows[0]["transcript"] and rows[0]["has_audio"]:
+                break
+            await asyncio.sleep(0.5)
+        row = rows[0] if rows else {}
+        want = ("dispute", None, None) if scenario == "dispute" else ("promise", 20000, next_friday())
+        got = (row.get("kind"), row.get("amount"), row.get("due"))
+        result["ledger"], result["ledger_ok"] = got, got == want
+        async with http.get(f"{URL}/api/audio/{row.get('id')}", params={"visitor": str(uuid.uuid4())}) as r:
+            result["private"] = r.status == 404
+        if row.get("has_audio") and row.get("proof_to"):
+            result["proof_clip"] = await proof_text(http, code, row, visitor)
+    clip = result.get("proof_clip", "").replace(",", "")
+    result["proof_ok"] = bool(clip) and (scenario == "dispute" or ("20000" in clip and "2027" in clip))
     result["log"] = log
     return result
 
 
 async def main():
-    codes = sys.argv[1:] or list(BUYER)
-    results = await asyncio.gather(
-        *(asyncio.wait_for(call(code), 55) for code in codes), return_exceptions=True
-    )
-    ok = True
-    for code, r in zip(codes, results):
-        if isinstance(r, BaseException):
-            ok = False
-            print(f"\n{code}: FAILED {r!r}")
-            continue
-        log = r.pop("log")
-        ok &= "FAILED" not in r and not any(m["type"] == "error" for m in log)
-        print("\n" + json.dumps(r))
-        for m in log:
-            print("  ", f"{m['who']}: {m['text']}" if m["type"] == "text" else m)
+    code, scenario = (sys.argv[1:] + ["promise"])[:2] if sys.argv[1:] else ("hi-IN", "promise")
+    result = await asyncio.wait_for(call(code, scenario), 80)
+    log = result.pop("log")
+    print(json.dumps(result, ensure_ascii=False))
+    for m in log:
+        print("  ", f"{m['who']}: {m['text']}" if m["type"] == "text" else m)
+    ok = ("FAILED" not in result and result["ledger_ok"] and result["proof_ok"] and result["private"]
+          and not result["saved_too_early"] and not any(m["type"] == "error" for m in log))
+    print("PASS" if ok else "FAIL")
     sys.exit(not ok)
 
 
