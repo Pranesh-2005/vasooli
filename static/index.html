@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vasooli: test call</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 1.05rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+  select, button { font: inherit; padding: .6rem 1rem; }
+  #log { list-style: none; padding: 0; }
+  #log li { padding: .5rem 0; border-bottom: 1px solid #8884; }
+</style>
+<h1>Vasooli test call</h1>
+<p>You are <b>Ravi</b>, who runs Ravi Stores. An AI is calling for Sharma Traders. The invoice is fake.
+  Your voice is sent to Sarvam AI to be understood. Headphones work best.</p>
+<label>Language
+  <select id="language">
+    <option value="hi-IN">हिन्दी</option>
+    <option value="ta-IN">தமிழ்</option>
+    <option value="en-IN">English</option>
+  </select>
+</label>
+<button id="call">Start call</button>
+<p id="status" role="status">Not connected</p>
+<ul id="log" aria-live="polite"></ul>
+<audio id="audio" autoplay></audio>
+<script>
+const $ = id => document.getElementById(id);
+let pc, mic, ping;
+
+function hangUp(text = "Call ended") {
+  clearInterval(ping);
+  mic?.getTracks().forEach(t => t.stop());
+  pc?.close();
+  pc = mic = null;
+  $("call").textContent = "Start call";
+  $("call").disabled = $("language").disabled = false;
+  $("status").textContent = text;
+}
+
+function show({ type, who, text, seconds }) {
+  if (type === "latency") $("status").textContent = `Connected. Last reply took ${seconds}s`;
+  if (type === "error") $("status").textContent = "Something went wrong. Please hang up and try again.";
+  if (type !== "text" || !text) return;
+  const li = document.createElement("li");
+  li.textContent = `${who === "ai" ? "AI" : "You"}: ${text}`;
+  $("log").append(li);
+}
+
+async function start() {
+  $("call").disabled = $("language").disabled = true;
+  $("status").textContent = "Connecting…";
+  $("log").replaceChildren();
+  mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  const conn = pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+  conn.addTransceiver(mic.getAudioTracks()[0], { direction: "sendrecv" });
+  conn.ontrack = e => { $("audio").srcObject = e.streams[0] ?? new MediaStream([e.track]); };
+  const channel = conn.createDataChannel("chat");
+  channel.onopen = () => { ping = setInterval(() => channel.readyState === "open" && channel.send("ping"), 1000); };
+  channel.onmessage = e => show(JSON.parse(e.data));
+  conn.onconnectionstatechange = () => {
+    if (conn !== pc) return;
+    if (conn.connectionState === "connected") $("status").textContent = "Connected";
+    if (["failed", "closed", "disconnected"].includes(conn.connectionState)) hangUp();
+  };
+  await conn.setLocalDescription(await conn.createOffer());
+  await new Promise(done => {
+    const check = () => conn.iceGatheringState === "complete" && done();
+    conn.onicegatheringstatechange = check;
+    setTimeout(done, 3000);
+    check();
+  });
+  const res = await fetch("/api/offer", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sdp: conn.localDescription.sdp, type: conn.localDescription.type,
+                           request_data: { language: $("language").value } }),
+  });
+  if (!res.ok) throw new Error(`Server returned ${res.status}`);
+  await conn.setRemoteDescription(await res.json());
+  $("call").textContent = "Hang up";
+  $("call").disabled = false;
+}
+
+$("call").onclick = () => pc ? hangUp() : start().catch(e => hangUp(`Could not start: ${e.message}`));
+</script>
+</html>

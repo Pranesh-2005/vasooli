@@ -1,0 +1,9 @@
+[project]
+name = "vasooli"
+version = "0.1.0"
+description = "Voice agent that follows up on unpaid invoices in Indian languages"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    "pipecat-ai[sarvam,webrtc,runner]>=1.14",
+    "python-dotenv",
+]
