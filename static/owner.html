@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vasooli: collect unpaid bills in your buyer's language</title>
+<link rel="stylesheet" href="/static/style.css">
+<header><div><b>Vasooli</b><a href="/ledger">Ledger</a><a href="/call">Quick test call</a></div></header>
+<main>
+<h1>An AI calls about your unpaid bill, in your buyer's language</h1>
+<p>It saves a promise to pay only after reading the amount and date back and hearing a clear yes. You approve every call first.</p>
+
+<section>
+  <h2>1. Add the unpaid bill</h2>
+  <p class="soft">PDF, JPG or PNG, up to 5 MB. Sarvam AI reads the file and may keep it for up to 45 days. We do not keep the file.
+    This is a demo, so please use made-up bills.</p>
+  <div class="row">
+    <button id="sample">Use the sample bill</button>
+    <button id="pick" class="plain">Upload a bill</button>
+    <button id="type" class="plain">Type it in</button>
+    <input id="file" type="file" accept=".pdf,.jpg,.jpeg,.png" hidden>
+  </div>
+  <p id="reading" role="status"></p>
+</section>
+
+<form id="form" hidden>
+<section>
+  <h2>2. Check the details</h2>
+  <p class="soft">The AI will use exactly these. Fields marked in orange need a closer look.</p>
+  <label>Bill number <small></small><input name="number" maxlength="30" required></label>
+  <label>Your shop <small></small><input name="seller" maxlength="60" required></label>
+  <label>Buyer: the person to ask for, if you know <small></small><input name="buyer" maxlength="60" required></label>
+  <label>What was sold <small></small><input name="goods" maxlength="80" required></label>
+  <label>Amount still unpaid, in rupees <small></small><input name="amount" inputmode="numeric" required></label>
+  <label>Payment was due on <small></small><input name="due" type="date" required></label>
+  <label>Call in
+    <select name="language">
+      <option value="hi-IN">Hindi (हिन्दी)</option>
+      <option value="ta-IN">Tamil (தமிழ்)</option>
+      <option value="en-IN">English</option>
+    </select>
+  </label>
+  <button id="see" type="submit">See what the AI will say</button>
+  <p id="checking" role="status"></p>
+</section>
+</form>
+
+<section id="approve" hidden>
+  <h2>3. Approve the call</h2>
+  <p>The AI will open with this, then ask when they can pay:</p>
+  <div id="lines"></div>
+  <p id="unsure" hidden><b>Please check the goods and quantity in these lines.</b> The wording may not match the bill. You can change it below.</p>
+  <details id="words">
+    <summary>Change how names are spoken</summary>
+    <label>Your shop<input id="say-seller" maxlength="60"></label>
+    <label>Buyer<input id="say-buyer" maxlength="60"></label>
+    <label>What was sold<input id="say-goods" maxlength="80"></label>
+    <button id="again" class="plain">Update the words</button>
+  </details>
+  <div class="row"><button id="ok">Approve and get the link</button></div>
+  <p id="approving" role="status"></p>
+</section>
+
+<section id="done" hidden>
+  <h2>4. Send this link to the buyer</h2>
+  <p>They open it, press one button and talk to the AI. To try it yourself, open it and play the buyer.</p>
+  <input id="link" readonly aria-label="Link for the buyer">
+  <div class="row"><button id="copy">Copy link</button><a id="open" class="button" target="_blank">Open it myself</a></div>
+  <p>The result appears in <a href="/ledger">your ledger</a>, in this browser.</p>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const form = $("form"), fields = ["number", "seller", "buyer", "goods", "amount", "due"];
+const visitor = localStorage.visitor ??= crypto.randomUUID();
+let shown = null;  // the preview the owner is looking at
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Something went wrong. Please try again.");
+  return body;
+}
+const post = (path, data) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+
+async function busy(button, status, text, work) {
+  button.disabled = true;
+  $(status).textContent = text;
+  try { await work(); $(status).textContent = ""; }
+  catch (e) { $(status).textContent = e.message; }
+  finally { button.disabled = false; }
+}
+
+function changed() { shown = null; $("approve").hidden = $("done").hidden = true; }
+
+function fill(found) {
+  changed();
+  for (const key of fields) {
+    const { value = null, confidence = 0 } = found[key] ?? {};
+    const input = form.elements[key], label = input.closest("label");
+    input.value = value === null ? "" : key === "amount" ? Math.round(value) : value;
+    const sure = input.value !== "" && confidence >= 0.8;
+    const paise = key === "amount" && value !== null && !Number.isInteger(value);
+    label.classList.toggle("check", !sure || paise);
+    label.querySelector("small").textContent = !input.value ? "Not found on the bill, please add"
+      : paise ? "Rounded to whole rupees, please check" : sure ? "" : "Not sure, please check";
+  }
+  form.hidden = false;
+  form.scrollIntoView({ behavior: "smooth" });
+}
+
+function read(button, file) {
+  busy(button, "reading", "Reading the bill. This takes about 10 to 30 seconds…", async () => {
+    if (file.size > 5e6) throw new Error("This file is too big. The limit is 5 MB.");
+    try { fill(await api("/api/invoice", { method: "POST", body: file })); }
+    catch (e) { typeIn(); throw e; }
+  });
+}
+function typeIn() {
+  changed();
+  form.reset();
+  form.querySelectorAll("label").forEach(l => l.classList.remove("check"));
+  form.querySelectorAll("small").forEach(s => s.textContent = "");
+  form.hidden = false;
+}
+$("type").onclick = typeIn;
+$("pick").onclick = () => $("file").click();
+$("file").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) read($("pick"), f); };
+$("sample").onclick = async () => read($("sample"), await (await fetch("/static/sample-bill.png")).blob());
+
+const details = () => ({ visitor, ...Object.fromEntries(new FormData(form)) });
+async function preview(say) {
+  const sending = { ...details(), say };
+  const { say: words, sure, lines } = await post("/api/preview", sending);
+  shown = { ...sending, say: words, lines };
+  for (const k of ["seller", "buyer", "goods"]) $(`say-${k}`).value = words[k];
+  $("lines").replaceChildren(...lines.map(t => Object.assign(document.createElement("blockquote"), { textContent: t })));
+  $("unsure").hidden = sure;
+  if (!sure) $("words").open = true;
+  $("approve").hidden = false;
+  $("done").hidden = true;
+}
+form.oninput = changed;
+form.onsubmit = e => {
+  e.preventDefault();
+  busy($("see"), "checking", "Preparing the words…", async () => { await preview(null); $("approve").scrollIntoView({ behavior: "smooth" }); });
+};
+$("again").onclick = () => busy($("again"), "approving", "Updating…", () =>
+  preview(Object.fromEntries(["seller", "buyer", "goods"].map(k => [k, $(`say-${k}`).value]))));
+$("approve").oninput = () => $("ok").disabled = true;  // words were edited: update them before approving
+$("again").addEventListener("click", () => $("ok").disabled = false);
+$("ok").onclick = () => busy($("ok"), "approving", "Saving…", async () => {
+  if (!shown) throw new Error("The details changed. Please preview the words again.");
+  const { id } = await post("/api/confirm", shown);
+  $("link").value = $("open").href = `${location.origin}/call?invoice=${id}`;
+  $("approve").hidden = true;
+  $("done").hidden = false;
+  $("done").scrollIntoView({ behavior: "smooth" });
+});
+$("copy").onclick = async () => { await navigator.clipboard.writeText($("link").value); $("copy").textContent = "Copied"; };
+</script>
+</html>

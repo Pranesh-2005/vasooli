@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import aiohttp
+import av
 import numpy as np
 from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
 from av import AudioFrame
@@ -88,14 +89,15 @@ async def proof_text(http, code, row, visitor):
     """What Saaras hears in the saved proof clip."""
     async with http.get(f"{URL}/api/audio/{row['id']}", params={"visitor": visitor}) as r:
         r.raise_for_status()
-        src = wave.open(io.BytesIO(await r.read()))
-    rate = src.getframerate()
-    src.setpos(min(int(row["proof_from"] * rate), src.getnframes()))
+        src = av.open(io.BytesIO(await r.read()))
+    rate = src.streams.audio[0].codec_context.sample_rate
+    mix = av.AudioResampler("s16", "mono", rate)
+    pcm = np.concatenate([m.to_ndarray()[0] for f in src.decode(audio=0) for m in mix.resample(f)])
+    pcm = pcm[int(row["proof_from"] * rate) : int(row["proof_to"] * rate)]
     out = io.BytesIO()
     with wave.open(out, "wb") as f:
         f.setnchannels(1), f.setsampwidth(2), f.setframerate(rate)
-        pcm = np.frombuffer(src.readframes(int((row["proof_to"] - row["proof_from"]) * rate)), np.int16)
-        f.writeframes((pcm.reshape(-1, 2).sum(axis=1) // 2).astype(np.int16).tobytes())
+        f.writeframes(pcm.tobytes())
     form = aiohttp.FormData({"model": "saaras:v4", "mode": "transcribe", "language_code": code})
     form.add_field("file", out.getvalue(), filename="proof.wav", content_type="audio/wav")
     async with http.post("https://api.sarvam.ai/speech-to-text", data=form,
@@ -105,7 +107,8 @@ async def proof_text(http, code, row, visitor):
 
 
 async def call(code, scenario):
-    buyer, visitor = BUYER[code], str(uuid.uuid4())
+    buyer, visitor = BUYER[code], os.environ.get("VISITOR") or str(uuid.uuid4())
+    invoice = os.environ.get("INVOICE")  # set by invoice_check.py to call about an uploaded bill
     result, log, heard = {"language": code, "scenario": scenario}, [], {"last": 0.0}
     mic, pc = Mic(), RTCPeerConnection()
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
@@ -132,7 +135,7 @@ async def call(code, scenario):
         channel.on("message", lambda m: log.append(json.loads(m)))
         pc.addTrack(mic)
         await pc.setLocalDescription(await pc.createOffer())
-        offer = {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type, "request_data": {"language": code, "visitor": visitor}}
+        offer = {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type, "request_data": {"invoice": invoice} if invoice else {"language": code, "visitor": visitor}}
         async with http.post(f"{URL}/api/offer", json=offer) as r:
             r.raise_for_status()
             answer = await r.json()

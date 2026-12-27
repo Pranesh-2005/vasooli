@@ -2,36 +2,40 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vasooli: test call</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { font: 1.05rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
-  select, button { font: inherit; padding: .6rem 1rem; }
-  #log { list-style: none; padding: 0; }
-  #log li { padding: .5rem 0; border-bottom: 1px solid #8884; }
-</style>
-<h1>Vasooli test call</h1>
-<p>You are <b>Ravi</b>, who runs Ravi Stores. An AI is calling for Sharma Traders. The invoice is fake.
-  The call is recorded as proof and
-  your voice is sent to Sarvam AI to be understood. Headphones work best.</p>
-<p><a href="/ledger">See what was saved</a></p>
-<label>Language
-  <select id="language">
-    <option value="hi-IN">हिन्दी</option>
-    <option value="ta-IN">தமிழ்</option>
-    <option value="en-IN">English</option>
-  </select>
-</label>
+<title>Vasooli: call</title>
+<link rel="stylesheet" href="/static/style.css">
+<header id="top"><div><b>Vasooli</b><a href="/">Add a bill</a><a href="/ledger">Ledger</a></div></header>
+<main>
+<div id="demo">
+  <h1>Quick test call</h1>
+  <p>You are <b>Ravi</b>, who runs Ravi Stores. An AI is calling for Sharma Traders about a made-up bill.
+    Promise to pay, say the bill is wrong, or talk over it.</p>
+  <label>Language
+    <select id="language">
+      <option value="hi-IN">हिन्दी</option>
+      <option value="ta-IN">தமிழ்</option>
+      <option value="en-IN">English</option>
+    </select>
+  </label>
+</div>
+<div id="invited" hidden>
+  <h1>An AI assistant would like to speak with you</h1>
+  <p>It is calling for a shop you have dealt with. You can ask for the owner, or ask not to be called again, at any time.</p>
+</div>
+<p class="soft">The call is recorded as proof, and your voice is sent to Sarvam AI to be understood. Headphones work best.</p>
 <button id="call">Start call</button>
 <p id="status" role="status">Not connected</p>
 <ul id="log" aria-live="polite"></ul>
+</main>
 <audio id="audio" autoplay></audio>
 <script>
 const $ = id => document.getElementById(id);
-let pc, mic, ping;
+let pc, mic, ping, spoke = false;
+const NO_START = "The call could not start. The line may be busy, or this network blocks calls. Please try again in a minute, or on another network.";
+const invoice = new URLSearchParams(location.search).get("invoice");
 const visitor = localStorage.visitor ??= crypto.randomUUID();
 
-function hangUp(text = "Call ended") {
+function hangUp(text = spoke || !pc ? "Call ended" : NO_START) {
   clearInterval(ping);
   mic?.getTracks().forEach(t => t.stop());
   pc?.close();
@@ -45,6 +49,7 @@ function show({ type, who, text, seconds }) {
   if (type === "latency") $("status").textContent = `Connected. Last reply took ${seconds}s`;
   if (type === "error") $("status").textContent = "Something went wrong. Please hang up and try again.";
   if (type !== "text" || !text) return;
+  spoke = true;
   const li = document.createElement("li");
   li.textContent = `${who === "ai" ? "AI" : "You"}: ${text}`;
   $("log").append(li);
@@ -54,6 +59,7 @@ async function start() {
   $("call").disabled = $("language").disabled = true;
   $("status").textContent = "Connecting…";
   $("log").replaceChildren();
+  spoke = false;
   mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   const conn = pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
   conn.addTransceiver(mic.getAudioTracks()[0], { direction: "sendrecv" });
@@ -78,7 +84,7 @@ async function start() {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sdp: conn.localDescription.sdp, type: conn.localDescription.type,
-                           request_data: { language: $("language").value, visitor } }),
+                           request_data: invoice ? { invoice } : { language: $("language").value, visitor } }),
   });
   if (!res.ok) throw new Error(`Server returned ${res.status}`);
   await conn.setRemoteDescription(await res.json());
@@ -86,6 +92,14 @@ async function start() {
   $("call").disabled = false;
 }
 
-$("call").onclick = () => pc ? hangUp() : start().catch(e => hangUp(`Could not start: ${e.message}`));
+if (invoice) {  // the buyer's view: nothing about the bill until they say who they are
+  $("top").hidden = $("demo").hidden = true;
+  $("invited").hidden = false;
+  fetch(`/api/invite/${encodeURIComponent(invoice)}`)
+    .then(r => r.ok ? r.json() : Promise.reject())
+    .then(i => i.open || Promise.reject())
+    .catch(() => { $("call").disabled = true; $("status").textContent = "This call link is closed. The shop owner will contact you if needed."; });
+}
+$("call").onclick = () => pc ? hangUp("Call ended") : start().catch(e => hangUp(`Could not start: ${e.message}`));
 </script>
 </html>

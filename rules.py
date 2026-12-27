@@ -91,6 +91,13 @@ def resolve_date(said: dict, today: date) -> date | None:
     return None
 
 
+def may_call(last: str | None, promised: date | None, today: date) -> bool:
+    """Whether the AI may ring about a bill again, given how the last call ended. Otherwise it is the owner's turn."""
+    if last == "promise":
+        return promised is not None and promised < today
+    return last in (None, "review", "call_later")
+
+
 class Call:
     """The conversation as a state machine. `step` is the only way anything reaches the ledger."""
 

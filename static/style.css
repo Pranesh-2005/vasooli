@@ -1,0 +1,31 @@
+:root { --red: #8f1d1d; --ink: #221c1a; --soft: #6a5f5a; --line: #ddd3cb; --page: #fbf8f4; --card: #fff; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 1.05rem/1.55 system-ui, "Noto Sans", sans-serif; }
+header { background: var(--red); color: #fff; }
+header div { max-width: 44rem; margin: auto; padding: .8rem 1rem; display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; align-items: baseline; }
+header b { font-size: 1.25rem; margin-right: auto; }
+header a { color: #fff; }
+main { max-width: 44rem; margin: auto; padding: 1.2rem 1rem 3rem; }
+h1 { font-size: 1.7rem; line-height: 1.25; margin: .4rem 0 .6rem; text-wrap: balance; }
+h2 { font-size: 1.15rem; margin: 0 0 .4rem; }
+p { margin: .5rem 0; }
+.soft { color: var(--soft); }
+section, article { background: var(--card); border: 1px solid var(--line); border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
+label { display: block; margin: .8rem 0; font-weight: 600; }
+label small { font-weight: 400; color: var(--soft); }
+input, select, button { font: inherit; }
+input, select { display: block; width: 100%; margin-top: .25rem; padding: .55rem .7rem; border: 1px solid #a99c93; border-radius: .35rem; background: #fff; color: inherit; font-weight: 400; }
+label.check { border-left: .3rem solid #c77700; padding-left: .7rem; }
+label.check small { color: #8a5200; font-weight: 600; }
+button, .button { display: inline-block; padding: .6rem 1.1rem; border: 1px solid var(--red); border-radius: .35rem; background: var(--red); color: #fff; font-weight: 600; cursor: pointer; text-decoration: none; }
+button.plain { background: none; color: var(--red); }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 3px solid #d98a00; outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .8rem 0; }
+blockquote { margin: .6rem 0; padding: .6rem .8rem; background: var(--page); border-left: .3rem solid var(--red); }
+#log { list-style: none; padding: 0; }
+#log li { padding: .5rem 0; border-bottom: 1px solid var(--line); }
+audio { width: 100%; margin-top: .5rem; }
+pre { white-space: pre-wrap; font: inherit; background: var(--page); padding: .8rem; border-radius: .35rem; }
+[role=status] { min-height: 1.5rem; }

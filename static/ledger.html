@@ -3,16 +3,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vasooli: what was saved</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { font: 1.05rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
-  article { border: 1px solid #8886; border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
-  h2 { font-size: 1.15rem; margin: 0; }
-  audio { width: 100%; margin-top: .5rem; }
-</style>
-<h1>What was saved</h1>
-<p><a href="/call">Make another call</a>. Only calls made in this browser are shown.</p>
-<main id="list"><p>Loading…</p></main>
+<link rel="stylesheet" href="/static/style.css">
+<header><div><b>Vasooli</b><a href="/">Add a bill</a><a href="/call">Quick test call</a></div></header>
+<main>
+<h1>Ledger</h1>
+<p class="soft">Calls about bills you added, and test calls made in this browser.</p>
+<div id="list"><p>Loading…</p></div>
+</main>
 <script>
 const LABELS = {
   promise: "Promised to pay", dispute: "Disputes the bill", claims_paid: "Says it is already paid",
@@ -27,7 +24,7 @@ function card(c) {
   const amount = c.amount ? ` ₹${c.amount.toLocaleString("en-IN")}` : "";
   const due = c.due ? ` by ${new Date(c.due + "T00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}` : "";
   box.append(el("h2", LABELS[c.kind] + amount + due));
-  box.append(el("p", `Invoice ${c.invoice}, called ${new Date(c.started.replace(" ", "T") + "Z").toLocaleString("en-IN")}`));
+  box.append(el("p", `${c.buyer}, bill ${c.invoice}, called ${new Date(c.started.replace(" ", "T") + "Z").toLocaleString("en-IN")}`));
   if (c.has_audio) {
     const audio = Object.assign(el("audio"), { controls: true, preload: "none" });
     const part = c.proof_to ? `#t=${c.proof_from},${c.proof_to}` : "";
@@ -38,6 +35,14 @@ function card(c) {
   details.append(el("summary", "Full conversation"));
   for (const m of c.transcript) details.append(el("p", `${m.who === "ai" ? "AI" : "Buyer"}: ${m.text}`));
   box.append(details);
+  if (c.notice) {
+    const draft = el("details"), copy = el("button", "Copy");
+    draft.open = c.overdue;
+    draft.append(el("summary", c.overdue ? "The day has passed. Draft reminder if you were not paid" : "Draft reminder, in case they do not pay by then"));
+    draft.append(el("pre", c.notice), copy);
+    copy.onclick = async () => { await navigator.clipboard.writeText(c.notice); copy.textContent = "Copied"; };
+    box.append(draft, el("p", "Nothing is sent for you."));
+  }
   return box;
 }
 

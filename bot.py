@@ -1,5 +1,6 @@
 """Voice call: Saaras listens, Prism and 105B understand, rules.py decides, Bulbul speaks. Run: python bot.py"""
 
+import asyncio
 import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -7,8 +8,9 @@ from pathlib import Path
 
 import aiohttp
 from dotenv import load_dotenv
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import EndFrame, OutputTransportMessageUrgentFrame
@@ -28,14 +30,21 @@ from pipecat.transports.base_transport import TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.workers.runner import WorkerRunner
 
+import invoice as reader
 import ledger
 from caller import Caller
-from rules import Call, Invoice
+from lines import notice, speak
+from rules import Call, Invoice, may_call
 from understand import Sarvam
+from voice import speech
 
 ROOT = Path(__file__).parent
 load_dotenv(ROOT / ".env")
 IST = timezone(timedelta(hours=5, minutes=30))
+MAX_CALL = 240  # seconds
+MAX_AT_ONCE = 4  # calls this one server handles well
+PER_DAY = {"call": 150, "upload": 60, "words": 150}  # the link is public and every use costs credits
+on_call: set[str] = set()
 
 LANGUAGES = {
     "hi-IN": {"name": "Hindi", "voice": "simran_hi_recovery", "seller": "शर्मा ट्रेडर्स", "buyer": "रवि", "goods": "चालीस बोरी चावल"},
@@ -45,7 +54,7 @@ LANGUAGES = {
 
 
 def demo_invoice(lang: dict) -> Invoice:
-    # ponytail: one fake invoice; owner-confirmed uploads replace it on Dec 27.
+    """The fake bill for a quick try without uploading anything."""
     return Invoice("ST-104", lang["seller"], lang["buyer"], lang["goods"], 45000, date(2026, 11, 30))
 
 
@@ -55,6 +64,116 @@ def visitor_id(value) -> str | None:
         return str(uuid.UUID(str(value)))
     except ValueError:
         return None
+
+
+def today() -> date:
+    return datetime.now(IST).date()
+
+
+async def spend(kind: str):
+    if not await asyncio.to_thread(ledger.use, kind, PER_DAY[kind]):
+        raise HTTPException(429, "The demo has reached today's limit. Please try again tomorrow.")
+
+
+async def sent(request: Request, most: int) -> bytes:
+    """The request body, refused as soon as it is too big."""
+    data = b""
+    async for part in request.stream():
+        data += part
+        if len(data) > most:
+            raise HTTPException(413, "This file is too big. The limit is 5 MB.")
+    return data
+
+
+@app.get("/")
+async def owner_page():
+    return FileResponse(ROOT / "static" / "owner.html")
+
+
+@app.post("/api/invoice")
+async def read_invoice(request: Request):
+    """Read an uploaded invoice. The file is passed on to Sarvam and not kept here."""
+    data = await sent(request, reader.MAX_BYTES)
+    if not reader.file_kind(data):
+        raise HTTPException(415, "Please upload a PDF, JPG or PNG file.")
+    await spend("upload")
+    try:
+        async with aiohttp.ClientSession() as http:
+            return await reader.extract(http, data)
+    except Exception as e:
+        logger.error(f"invoice reading failed: {type(e).__name__}: {e}")
+        raise HTTPException(502, "Could not read this invoice. You can type the details below.") from None
+
+
+async def owner_form(request: Request) -> tuple[dict, str, Invoice]:
+    try:
+        form = await request.json()
+        if form["language"] not in LANGUAGES:
+            raise ValueError("Please choose a language.")
+        return form, form["language"], reader.confirmed(form, today())
+    except ValueError as e:  # bad JSON is a ValueError too
+        raise HTTPException(422, str(e)) from None
+    except (KeyError, TypeError):
+        raise HTTPException(422, "Something is missing. Please refresh the page.") from None
+
+
+def said_names(form: dict, inv: Invoice) -> Invoice:
+    """The invoice with names as the owner wants them spoken, held to the same checks."""
+    say = form.get("say") if isinstance(form.get("say"), dict) else {}
+    try:
+        return reader.confirmed({"number": inv.number, "amount": inv.amount, "due": inv.due.isoformat(),
+                                 **{k: say.get(k) for k in ("seller", "buyer", "goods")}}, today())
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@app.post("/api/preview")
+async def preview(request: Request):
+    """The exact sentences the AI will say, so the owner approves the call and not only the form."""
+    form, code, inv = await owner_form(request)
+    sure = True  # the owner's own words need no check
+    if not form.get("say"):
+        await spend("words")
+        try:
+            async with aiohttp.ClientSession() as http:
+                form["say"], sure = await reader.spoken(Sarvam(http), inv, LANGUAGES[code]["name"])
+        except Exception as e:
+            logger.error(f"wording failed: {type(e).__name__}: {e}")
+            sure = False
+            form["say"] = {"seller": inv.seller, "buyer": inv.buyer, "goods": inv.goods}
+    spoken = said_names(form, inv)
+    return {"say": form["say"], "sure": sure, "lines": [speak(code, k, spoken) for k in ("greeting", "due")]}
+
+
+@app.post("/api/confirm")
+async def confirm(request: Request):
+    """The only way an invoice can be called about."""
+    form, code, inv = await owner_form(request)
+    owner = visitor_id(form.get("visitor"))
+    if not owner:
+        raise HTTPException(422, "Something is missing. Please refresh the page.")
+    spoken = said_names(form, inv)
+    if form.get("lines") != [speak(code, k, spoken) for k in ("greeting", "due")]:
+        raise HTTPException(409, "The details changed after the preview. Please check it again.")
+    await spend("words")
+    invoice_id = str(uuid.uuid4())
+    await asyncio.to_thread(ledger.add_invoice, invoice_id, owner, code, inv,
+                            {"seller": spoken.seller, "buyer": spoken.buyer, "goods": spoken.goods})
+    try:  # the first two lines are ready before the buyer opens the link
+        async with aiohttp.ClientSession() as http:
+            await asyncio.gather(*(speech(http, code, LANGUAGES[code]["voice"], t, fixed=True) for t in form["lines"]))
+    except Exception as e:
+        logger.warning(f"first lines not ready: {type(e).__name__}")
+    return {"id": invoice_id}
+
+
+@app.get("/api/invite/{invoice_id}")
+def invite(invoice_id: str):
+    """What the buyer's page may know before they say who they are: nothing about the bill."""
+    inv = ledger.invoice(invoice_id)
+    if not inv:
+        raise HTTPException(404)
+    return {"language": inv["language"], "open": may_call(inv["last"], inv["promised"], today())}
 
 
 @app.get("/call")
@@ -69,7 +188,17 @@ async def ledger_page():
 
 @app.get("/api/ledger")
 def ledger_rows(visitor: str):
-    return ledger.calls(visitor_id(visitor) or "")
+    rows = ledger.calls(visitor_id(visitor) or "")
+    for r in rows:
+        inv = ledger.invoice(r["invoice_id"]) if r["invoice_id"] else None
+        spoken = inv["spoken"] if inv else demo_invoice(LANGUAGES[r["language"]])
+        r["buyer"] = spoken.buyer
+        if r["kind"] == "promise":
+            called = datetime.fromisoformat(r["started"]).replace(tzinfo=timezone.utc).astimezone(IST).date()
+            due = date.fromisoformat(r["due"])
+            r["overdue"] = due < today()
+            r["notice"] = notice(r["language"], spoken, r["amount"], due, called)
+    return rows
 
 
 @app.get("/api/audio/{call_id}")
@@ -77,18 +206,38 @@ def ledger_audio(call_id: str, visitor: str):
     owned = {c["id"] for c in ledger.calls(visitor_id(visitor) or "") if c["has_audio"]}
     if call_id not in owned:
         raise HTTPException(404)
-    return FileResponse(ledger.audio_path(call_id), media_type="audio/wav")
+    return FileResponse(ledger.audio_path(call_id), media_type="audio/mpeg")
 
 
 async def bot(runner_args: SmallWebRTCRunnerArguments):
     body = runner_args.body if isinstance(runner_args.body, dict) else {}
-    code = body.get("language")
+    invoice_id = body.get("invoice")
+    asked = await asyncio.to_thread(ledger.invoice, str(invoice_id)) if invoice_id else None
+    busy = len(on_call) >= MAX_AT_ONCE
+    closed = invoice_id and (invoice_id in on_call or not asked or not may_call(asked["last"], asked["promised"], today()))
+    call_id = str(uuid.uuid4())
+    key = invoice_id or call_id
+    if not busy and not closed:
+        on_call.add(key)  # before any waiting, so one link can never start two calls
+        try:
+            if await asyncio.to_thread(ledger.use, "call", PER_DAY["call"]):
+                await run_call(runner_args, body, call_id, invoice_id, asked)
+                return
+        finally:
+            on_call.discard(key)
+    logger.info(f"call refused: {'busy' if busy else 'closed' if closed else 'daily limit'}")
+    await runner_args.webrtc_connection.disconnect()
+
+
+async def run_call(runner_args: SmallWebRTCRunnerArguments, body: dict, call_id: str, invoice_id: str | None,
+                   asked: dict | None):
+    code = asked["language"] if asked else body.get("language")
     if code not in LANGUAGES:
         code = "hi-IN"
     lang = LANGUAGES[code]
-    call_id = str(uuid.uuid4())
-    invoice = demo_invoice(lang)
-    ledger.start(call_id, visitor_id(body.get("visitor")) or str(uuid.uuid4()), invoice.number, code)
+    invoice = asked["spoken"] if asked else demo_invoice(lang)
+    owner = asked["visitor"] if asked else visitor_id(body.get("visitor")) or str(uuid.uuid4())
+    await asyncio.to_thread(ledger.start, call_id, owner, invoice.number, code, invoice_id)
     transcript: list[dict] = []
 
     transport = SmallWebRTCTransport(
@@ -118,7 +267,7 @@ async def bot(runner_args: SmallWebRTCRunnerArguments):
         transcript.append({"t": caller.clock(), "who": "ai", "text": text})
         await tell_page(type="text", who="ai", text=text)
 
-    caller = Caller(call_id, code, lang["name"], lang["voice"], Call(invoice, datetime.now(IST).date()), Sarvam(http),
+    caller = Caller(call_id, code, lang["name"], lang["voice"], Call(invoice, today()), Sarvam(http),
                     on_line, hang_up)
     worker = PipelineWorker(
         Pipeline(
@@ -153,7 +302,7 @@ async def bot(runner_args: SmallWebRTCRunnerArguments):
 
     @recorder.event_handler("on_audio_data")
     async def on_audio(_recorder, audio, rate, channels):
-        ledger.save_audio(call_id, audio, rate, channels)
+        await asyncio.to_thread(ledger.save_audio, call_id, audio, rate, channels)
 
     @latency.event_handler("on_latency_measured")
     async def on_latency(_observer, seconds):
@@ -168,15 +317,25 @@ async def bot(runner_args: SmallWebRTCRunnerArguments):
     async def on_error(_worker, frame):
         logger.error(f"call error: {frame.error}")
         await tell_page(type="error")
+        if frame.processor is transport.output():  # they can no longer hear us, so nothing can be agreed
+            await worker.cancel()
 
     runner = WorkerRunner(handle_sigint=False)
     try:
         await runner.add_workers(worker)
-        await runner.run()
+        async with asyncio.timeout(MAX_CALL):
+            await runner.run()
+    except TimeoutError:
+        logger.warning("call reached the time limit")
+        await worker.cancel()
     finally:
-        ledger.finish(call_id, transcript)
+        await asyncio.to_thread(ledger.finish, call_id, transcript)
         await http.close()
 
 
+app.mount("/static", StaticFiles(directory=ROOT / "static"))
+
 if __name__ == "__main__":
+    if os.environ.get("KEEP_DAYS"):
+        ledger.forget(int(os.environ["KEEP_DAYS"]))
     main()

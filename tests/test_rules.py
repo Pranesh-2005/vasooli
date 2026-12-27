@@ -9,7 +9,8 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 from lines import LINES, rupees, speak
 from understand import agree
-from rules import Call, Heard, Invoice, numbers_in, resolve_amount, resolve_date
+from invoice import confirmed, file_kind
+from rules import Call, Heard, Invoice, may_call, numbers_in, resolve_amount, resolve_date
 
 SAT = date(2026, 12, 26)
 INV = Invoice("ST-104", "Sharma Traders", "Ravi", "rice", 45000, date(2026, 11, 30))
@@ -35,6 +36,32 @@ def confirming():
     s = say(c, "promise", "20,000 Friday", amount=num(20000), when=FRI)
     assert (s.line, s.amount, s.due, s.event) == ("confirm", 20000, date(2027, 1, 1), None)
     return c
+
+
+FORM = {"number": "ST-104", "seller": "Sharma Traders", "buyer": "Ravi  Stores", "goods": "rice", "amount": "45,000",
+        "due": "2026-11-30"}
+
+
+def test_owner_form():
+    inv = confirmed(FORM, SAT)
+    assert (inv.buyer, inv.amount, inv.due) == ("Ravi Stores", 45000, date(2026, 11, 30))
+    for bad in ({"amount": "0"}, {"amount": "-5"}, {"amount": "45000.50"}, {"amount": "99999999"}, {"amount": "४५"},
+                {"due": ""}, {"due": "2026-12-26"}, {"due": "2020-01-01"}, {"due": "30/11/2026"}, {"buyer": " "},
+                {"seller": "x" * 61}, {"goods": "see https://a.b"}, {"seller": "{balance}"}):
+        try:
+            confirmed({**FORM, **bad}, SAT)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+    assert file_kind(b"%PDF-1.7")[1] == "application/pdf" and file_kind(b"<html>") is None
+
+
+def test_calling_again():
+    assert may_call(None, None, SAT) and may_call("review", None, SAT) and may_call("call_later", None, SAT)
+    for stop in ("dispute", "opt_out", "claims_paid", "wrong_person", "handoff", "refusal"):
+        assert not may_call(stop, None, SAT)
+    assert not may_call("promise", SAT, SAT)  # they still have today
+    assert may_call("promise", date(2026, 12, 25), SAT)
 
 
 def test_dates():

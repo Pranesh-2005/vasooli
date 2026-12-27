@@ -24,11 +24,23 @@ def decode(opus: bytes) -> bytes:
     return b"".join(f.to_ndarray().tobytes() for f in frames + to_pcm.resample(None))
 
 
+def _load(file: Path) -> bytes | None:
+    return file.read_bytes() if file.exists() else None
+
+
+def _keep(file: Path, pcm: bytes):
+    FIXED.mkdir(parents=True, exist_ok=True)
+    part = file.with_suffix(f".{os.getpid()}-{id(pcm)}")
+    part.write_bytes(pcm)
+    part.replace(file)  # never leaves a half-written line behind
+
+
 async def speech(http: aiohttp.ClientSession, code: str, voice: str, text: str, fixed: bool = False) -> bytes:
     """16-bit mono PCM for the full text, or an error. `fixed` lines are kept on disk for later calls."""
     file = FIXED / (hashlib.sha256(f"{voice}|{text}".encode()).hexdigest() + ".pcm")
-    if fixed and (voice, text) not in _cache and file.exists():
-        _cache[voice, text] = file.read_bytes()
+    # Disk work runs in a thread: a slow disk must never freeze the sound of the calls in progress.
+    if fixed and (voice, text) not in _cache and (kept := await asyncio.to_thread(_load, file)):
+        _cache[voice, text] = kept
     if (voice, text) in _cache:
         return _cache[voice, text]
     for wait in WAITS:
@@ -53,8 +65,5 @@ async def speech(http: aiohttp.ClientSession, code: str, voice: str, text: str, 
         _cache.clear()
     _cache[voice, text] = pcm
     if fixed:
-        FIXED.mkdir(parents=True, exist_ok=True)
-        part = file.with_suffix(f".{os.getpid()}-{id(pcm)}")
-        part.write_bytes(_cache[voice, text])
-        part.replace(file)  # never leaves a half-written line behind
-    return _cache[voice, text]
+        await asyncio.to_thread(_keep, file, pcm)
+    return pcm

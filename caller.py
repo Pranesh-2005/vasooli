@@ -1,5 +1,6 @@
 """Sits where a chat model normally would: hears a turn, lets the rules decide, speaks a fixed line."""
 
+import asyncio
 import time
 from collections.abc import Awaitable, Callable
 
@@ -32,6 +33,7 @@ class Caller(FrameProcessor):
         self.call, self.sarvam, self.on_line, self.hang_up = call, sarvam, on_line, hang_up
         self.asked = ""
         self.playing = "done"  # our last line: playing, cut (buyer talked over it) or done
+        self.ends_at = 0.0  # when that line can have finished playing at the earliest
         self.used = 0  # buyer messages already answered
         self.ending = False
         self.started = time.monotonic()
@@ -67,7 +69,8 @@ class Caller(FrameProcessor):
             if isinstance(frame, InterruptionFrame):
                 self.playing = "cut"
             elif isinstance(frame, BotStoppedSpeakingFrame):
-                self.playing = "done"
+                # a broken connection reports "stopped" at once, and then nobody heard the line
+                self.playing = "done" if time.monotonic() >= self.ends_at else "cut"
                 if self.ending:
                     await self.hang_up()
         if not isinstance(frame, LLMContextFrame):
@@ -99,8 +102,8 @@ class Caller(FrameProcessor):
     async def _act(self, step: Step, answer: str | None = None):
         if step.event:
             try:
-                ledger.record(self.call_id, step.event, step.amount,
-                              step.due.isoformat() if step.due else None, (self.proof_from, self.clock()))
+                await asyncio.to_thread(ledger.record, self.call_id, step.event, step.amount,
+                                        step.due.isoformat() if step.due else None, (self.proof_from, self.clock()))
             except Exception as e:
                 logger.error(f"ledger write failed: {type(e).__name__}: {e}")
                 step = self.call.failure()  # never tell the buyer it was saved when it was not
@@ -134,6 +137,7 @@ class Caller(FrameProcessor):
             self.create_task(self._fetch(saved))  # ready by the time they say yes
         await self.on_line(text)
         self.playing = "playing"
+        self.ends_at = time.monotonic() + 0.9 * len(pcm) / (2 * RATE)
         await self.push_frame(TTSStartedFrame())
         await self.push_frame(TTSAudioRawFrame(audio=pcm, sample_rate=RATE, num_channels=1))
         await self.push_frame(TTSStoppedFrame())

@@ -1,6 +1,6 @@
-"""Opens the call and ledger pages in Chromium on Modal with a fake microphone and a dummy key.
+"""Opens the owner, call and ledger pages in Chromium on Modal with a fake microphone and a dummy key.
 
-Checks connect, a clean end when Sarvam rejects the key, and what the ledger shows. No real key is sent. Run: modal run tests/page_check_modal.py
+Checks the whole owner flow when Sarvam rejects the key, a clean end to the call, and what the ledger shows. No real key is sent. Run: modal run tests/page_check_modal.py
 """
 
 import modal
@@ -60,32 +60,61 @@ ledger.save_audio('demo-1', bytes(24000 * 2 * 3), 24000, 1)
 ledger.start('demo-2', 'someone-else', 'ST-104', 'en-IN'); ledger.record('demo-2', 'dispute', None, None, (0.0, 1.0))
 """
             subprocess.run(["python", "-c", seed, visitor], cwd="/app", check=True)
+            page.goto("http://localhost:7860/")
+            page.click("#sample")  # the dummy key fails, so the owner is asked to type
+            page.wait_for_selector("#form:not([hidden])", timeout=30000)
+            read_error = page.inner_text("#reading")
+            for k, v in {"number": "T-1", "seller": "Asha Stores", "buyer": "Meena", "goods": "ten boxes of soap",
+                         "amount": "12,500", "due": "2026-11-15"}.items():
+                page.fill(f"[name={k}]", v)
+            page.select_option("[name=language]", "en-IN")
+            page.click("#see")
+            page.wait_for_selector("#approve:not([hidden])", timeout=20000)
+            lines = page.inner_text("#lines")
+            owner = page.screenshot(full_page=True)
+            page.click("#ok")
+            page.wait_for_selector("#done:not([hidden])", timeout=40000)
+            link = page.input_value("#link")
+            page.goto(link)
+            page.wait_for_timeout(500)
+            invited = page.inner_text("main") + str(page.evaluate("document.getElementById('call').disabled"))
+            subprocess.run(["python", "-c", "import sys, ledger; ledger.start('demo-3', 'x', 'T-1', 'en-IN', sys.argv[1]); "
+                            "ledger.record('demo-3', 'opt_out', None, None, (0.0, 1.0))", link.split("=")[1]],
+                           cwd="/app", check=True)
+            page.reload()
+            page.wait_for_function("document.getElementById('status').textContent.includes('closed')", timeout=5000)
             page.goto("http://localhost:7860/ledger")
             page.wait_for_selector("article")
             page.evaluate("document.querySelectorAll('details').forEach(d => d.open = true)")
-            shot = page.screenshot()
+            shot = page.screenshot(full_page=True)
             text = page.inner_text("#list")
             result = {
+                "read_error": read_error, "lines": lines, "link_ok": "/call?invoice=" in link,
+                "bill_hidden": not any(w in invited for w in ("Asha", "Meena", "12,500", "soap")),
+                "can_start": invited.endswith("False"), "notice": "Nothing is sent for you" in text,
                 "js_errors": errors, "titles": page.locator("article h2").all_inner_texts(),
                 "text_is_escaped": "<b>Yes</b>" in text,
                 "audio": page.evaluate("fetch(document.querySelector('audio').src).then(r => r.status)"),
             }
             browser.close()
-        return result, shot, open("/tmp/bot.log").read()[-1500:]
+        return result, [shot, owner], open("/tmp/bot.log").read()[-1500:]
     finally:
         server.terminate()
 
 
 @app.local_entrypoint()
 def main(out: str = "page.png"):
-    result, shot, log = check.remote()
+    result, shots, log = check.remote()
     print(result)
-    with open(out, "wb") as f:
-        f.write(shot)
+    for name, shot in zip((out, out.replace(".png", "_owner.png")), shots):
+        with open(name, "wb") as f:
+            f.write(shot)
     # the rejected call shows as unclear, the seeded promise is right, and the other visitor's call is hidden
     ok = (sorted(result["titles"]) == ["Promised to pay ₹20,000 by Friday, 1 January 2027",
                                        "Unclear: owner should check"]
-          and result["text_is_escaped"] and result["audio"] == 200 and not result["js_errors"])
+          and "type the details" in result["read_error"] and "₹12,500" in result["lines"]
+          and "15 November" in result["lines"] and result["link_ok"] and result["bill_hidden"] and result["can_start"]
+          and result["notice"] and result["text_is_escaped"] and result["audio"] == 200 and not result["js_errors"])
     if not ok:
         print(log)
         raise SystemExit(1)

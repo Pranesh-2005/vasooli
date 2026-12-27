@@ -100,6 +100,19 @@ LINES = {
 }
 
 
+# A draft for the owner to read and send. Code fills it in, and nothing is sent automatically.
+NOTICE = {
+    "hi-IN": "नमस्ते {buyer} जी,\n\n{called} को फ़ोन पर आपने बताया था कि आप बिल नंबर {number} के {amount}, {date} तक दे देंगे। हमें यह रकम अभी तक नहीं मिली है।\n\nकृपया भुगतान कर दीजिए। अगर आपने पैसे दे दिए हैं या कोई दिक्कत है, तो हमें बताइए।\n\nधन्यवाद,\n{seller}",
+    "ta-IN": "வணக்கம் {buyer},\n\nபில் எண் {number}-க்கு {amount}, {date} அன்று தருவதாக {called} அன்று போனில் சொன்னீர்கள். அந்த பணம் இன்னும் எங்களுக்கு வரவில்லை.\n\nதயவுசெய்து பணத்தை செலுத்துங்கள். ஏற்கனவே கட்டியிருந்தாலோ, ஏதாவது பிரச்சனை இருந்தாலோ எங்களிடம் சொல்லுங்கள்.\n\nநன்றி,\n{seller}",
+    "en-IN": "Hello {buyer},\n\nOn our call on {called}, you said you would pay {amount} for bill {number} by {date}. We have not received this amount yet.\n\nPlease make the payment. If you have already paid or something is wrong, please tell us.\n\nThank you,\n{seller}",
+}
+
+
+def notice(code: str, inv: Invoice, amount: int, due: date, called: date) -> str:
+    return NOTICE[code].format(seller=inv.seller, buyer=inv.buyer, number=inv.number, amount=rupees(amount),
+                               date=day(code, due), called=day(code, called))
+
+
 def rupees(n: int) -> str:
     head, tail = str(n)[:-3], str(n)[-3:]
     groups = []
