@@ -3,6 +3,9 @@
 Run: modal run tests/live_check_modal.py --url https://...     (uses a few Sarvam credits)
 """
 
+import runpy
+from pathlib import Path
+
 import modal
 
 image = (
@@ -17,23 +20,30 @@ app = modal.App("vasooli-live-check", image=image)
 CALLS = [("invoice_check.py", "hi-IN"), ("invoice_check.py", "ta-IN"), ("invoice_check.py", "en-IN"),
          ("voice_check.py", "hi-IN", "talkover"), ("voice_check.py", "ta-IN", "dispute"),
          ("voice_check.py", "en-IN", "dispute")]
+# scripts.py has no dependencies, so it can be read here to count the scenarios
+SCRIPTS = runpy.run_path(str(Path(__file__).parent / "scripts.py")) if (Path(__file__).parent / "scripts.py").exists() \
+    else {"SCENARIOS": []}
 
 
 @app.function(cpu=1, memory=1024, timeout=170, max_containers=3, secrets=[modal.Secret.from_name("vasooli-sarvam")])
-def call(url: str, args: tuple) -> tuple[bool, str]:
+def call(url: str, args: tuple) -> tuple[int, str]:
     import os
     import subprocess
 
     run = subprocess.run(["python", *(f"tests/{args[0]}", *args[1:])], cwd="/app", capture_output=True, text=True,
                          env={**os.environ, "BOT_URL": url}, timeout=160)
-    return run.returncode == 0, run.stdout + (run.stderr[-600:] if run.returncode else "")
+    return run.returncode, run.stdout + (run.stderr[-600:] if run.returncode not in (0, 3) else "")
 
 
 @app.local_entrypoint()
-def main(url: str):
-    passed = 0
-    for args, (ok, out) in zip(CALLS, call.starmap([(url.rstrip("/"), c) for c in CALLS])):
-        passed += ok
-        print("==", *args, "PASS" if ok else "FAIL", out, sep="\n" if not ok else " ")
-    print(f"{passed} of {len(CALLS)} calls passed")
-    raise SystemExit(passed != len(CALLS))
+def main(url: str, scenarios: bool = False, only: str = ""):  # only: scenario numbers, such as 0,2,3
+    calls = [("scenarios_check.py", str(i)) for i in (only.split(",") if only else range(len(SCRIPTS["SCENARIOS"])))] if scenarios or only else CALLS
+    words = {0: "PASS", 3: "SAFE"}
+    codes = []
+    for args, (code, out) in zip(calls, call.starmap([(url.rstrip("/"), c) for c in calls])):
+        codes.append(code)
+        print("==", *args, words.get(code, "FAIL"))
+        print(out, flush=True)
+    failed = sum(c not in (0, 3) for c in codes)
+    print(f"{codes.count(0)} of {len(calls)} calls passed, {codes.count(3)} safe misses, {failed} wrong or broken")
+    raise SystemExit(failed)

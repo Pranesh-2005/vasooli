@@ -13,6 +13,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 load_dotenv(ROOT / ".env")
 from rules import SURE, SURE_YES, resolve_amount, resolve_date
+from scripts import SAY
 from understand import Sarvam
 
 TODAY, BALANCE = date(2026, 12, 26), 45000
@@ -62,6 +63,12 @@ CASES = [
     (BACK, "Hmm, let me think", "unclear", None, None),
     (BACK, "Who told you that?", "question no unclear", None, None),
 ]
+# the eight added languages, on the same sentences the call scenarios speak
+for code, says in SAY.items():
+    if code[:2] not in ("hi", "ta", "en"):
+        CASES += [(WHO, says["hello"], "yes", None, None), (DUE, says["promise"], "promise", 20000, FRI),
+                  (DUE, says["paid"], "already_paid", None, None), (DUE, says["dispute"], "dispute", None, None),
+                  (DUE, says["discount"], "discount", None, None), (BACK, says["yes"], "yes", None, None)]
 
 
 async def main():

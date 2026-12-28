@@ -19,9 +19,17 @@ async def main():
                 lang = LANGUAGES[code]
                 await speech(http, code, lang["voice"], speak(code, key, demo_invoice(lang)), fixed=True)
 
-        jobs = [one(c, k) for c in LINES for k in LINES[c] if k not in WITH_FIGURES]
-        failed = [r for r in await asyncio.gather(*jobs, return_exceptions=True) if r]
-    print(f"{len(jobs) - len(failed)} of {len(jobs)} lines ready")
+        todo = [(c, k) for c in LINES for k in LINES[c] if k not in WITH_FIGURES]
+        total = len(todo)
+        for attempt in range(6):  # the speech API has a per-minute limit; saved lines are not asked again
+            if attempt:
+                await asyncio.sleep(30)
+            results = await asyncio.gather(*(one(c, k) for c, k in todo), return_exceptions=True)
+            todo = [job for job, r in zip(todo, results) if isinstance(r, BaseException)]
+            failed = todo
+            if not todo:
+                break
+    print(f"{total - len(failed)} of {total} lines ready")
     raise SystemExit(bool(failed))
 
 

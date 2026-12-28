@@ -2,6 +2,7 @@
 
 from datetime import date
 
+import lines_regional as regional
 from rules import Invoice
 
 MONTHS = {
@@ -122,9 +123,16 @@ def rupees(n: int) -> str:
     return "₹" + ",".join([*groups, tail])
 
 
+MONTHS.update(regional.MONTHS)
+DAYS.update(regional.DAYS)
+LINES.update(regional.LINES)
+NOTICE.update(regional.NOTICE)
+DAY_LAST = ("ta-IN", *regional.DAY_LAST)
+
+
 def day(code: str, d: date) -> str:
     name, month = DAYS[code][d.weekday()], MONTHS[code][d.month - 1]
-    return f"{d.day} {month} {d.year}, {name}" if code == "ta-IN" else f"{name}, {d.day} {month} {d.year}"
+    return f"{d.day} {month} {d.year}, {name}" if code in DAY_LAST else f"{name}, {d.day} {month} {d.year}"
 
 
 def speak(code: str, key: str, inv: Invoice, amount: int | None = None, due: date | None = None) -> str:

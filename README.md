@@ -6,7 +6,7 @@ An AI voice agent that follows up on unpaid invoices in the buyer's own language
 
 **Try it: https://praneshmadhan646--vasooli-web.ap-south.modal.run** (the first visit can take about 15 seconds to wake up)
 
-Status: working demo in Hindi, Tamil and English, built for the Sarvam Year-End Hackathon.
+Status: working demo in 11 languages (Hindi, Tamil, English, Telugu, Kannada, Malayalam, Marathi, Gujarati, Bengali, Punjabi and Odia), built for the Sarvam Year-End Hackathon.
 
 ## What it does
 
@@ -23,7 +23,8 @@ Our first version let the language model run the conversation. In three test cal
 
 - **Code decides.** `rules.py` works out every amount and date, and is the only way to reach the ledger. It has no AI in it.
 - **Two readers must agree.** Sarvam 105B and Sarvam Prism each read the amount and day. If they differ, the AI asks again.
-- **Fixed sentences.** Everything the AI says about money comes from `lines.py`, with figures filled in by code.
+- **Fixed sentences.** Everything the AI says about money comes from `lines.py` and `lines_regional.py`, with figures filled in by code.
+- **"Next week" only if they said it.** "Next Friday" means the coming Friday unless the buyer also says a word for "week".
 - **A full read-back and a clear yes.** Talking over the read-back does not count as agreeing.
 - **Unheard means not agreed.** If the connection breaks during the read-back, a "yes" does not count.
 - **Whole sentences only.** If the speech for a sentence does not arrive complete, it is not spoken.
@@ -56,6 +57,17 @@ Earlier runs failed, mostly because raw audio was too large for a slow connectio
 - The sample bill was read correctly as an image, a PDF and a rough tilted photo. It has a total of ₹50,000 and a balance of ₹45,000, and the balance was picked each time. Only this one layout has been tested.
 - Rules: 13 of 13 tests pass.
 
+28 December 2026, all 11 languages on the public link:
+
+- 35 scripted calls, made from Modal's machines, on the final version: all 35 ended with the right ledger entry. They cover a promise in each of the 11 languages (8 as plain calls, 3 only with noise or mixed language), noise, mixed language, disputes, wrong person, discount requests, a changed amount, an amount above the bill, a vague answer, "already paid", opt-out, refusal and "call later".
+- 6 more calls (bill upload to saved promise, disputes and talking over the read-back) also pass. Replies in those were heard after 1.3 to 1.6 seconds.
+- Typed replies: 87 across the 11 languages, none understood wrongly; 6 were asked again.
+- Rules: 14 of 14 tests pass.
+- Before the final version, one call was wrong: in Tamil mixed with English, "next Friday" was read back as the Friday of the following week. The test buyer said yes, so it was saved a week late. Code now requires the word "week" before it moves a date to the following week.
+- In the first run of the day, the first 12 calls stalled and ended as "owner should check". The cause was not found. Later runs on freshly started servers did not repeat it.
+
+What these tests do not show: the buyer is a clear computer voice, and the "noisy" calls add steady hiss, not traffic, a television or other people talking. The sentences in the eight new languages were written without a native speaker. A second model translated them back to English to check the meaning, which says nothing about how natural they sound.
+
 ## Privacy and limits of the public demo
 
 - Please use made-up bills. The uploaded file goes to Sarvam and is not kept by this app.
@@ -66,7 +78,6 @@ Earlier runs failed, mostly because raw audio was too large for a slow connectio
 
 ## Not built yet
 
-- Eight more languages
 - Real phone calls. Calling hours and attempt limits will be needed before that.
 
 ## Setup
@@ -87,9 +98,9 @@ Recordings and the ledger stay in the `data` folder on your machine.
 - `uv run python tests/understand_check.py` checks typed replies. It uses a few Sarvam credits.
 - `uv run python tests/voice_check.py hi-IN promise` phones the running bot, then checks the ledger and the recording. Other scenarios are `dispute` and `talkover`. Run one at a time, because parallel calls can overload a laptop.
 - `uv run python tests/invoice_check.py hi-IN` uploads the sample bill, approves it and phones the link. Set `BOT_URL` to test the public link.
-- `modal run tests/live_check_modal.py --url <public link>` makes six calls to the public link from Modal.
+- `modal run tests/live_check_modal.py --url <public link>` makes six calls to the public link from Modal. Add `--scenarios` for the 35 calls in `tests/scripts.py`.
 - `modal run tests/page_check_modal.py` checks all pages in a real browser on Modal with a dummy key.
 
 ## Deploy
 
-`modal deploy deploy.py` puts it on Modal in Mumbai. It needs a Modal secret called `vasooli-sarvam` with `SARVAM_API_KEY`, and costs nothing while idle.
+`modal deploy deploy.py` puts it on Modal in Mumbai. After changing the fixed sentences, run `modal run deploy.py::prefetch`. It needs a Modal secret called `vasooli-sarvam` with `SARVAM_API_KEY`, and costs nothing while idle.

@@ -50,6 +50,14 @@ LANGUAGES = {
     "hi-IN": {"name": "Hindi", "voice": "simran_hi_recovery", "seller": "शर्मा ट्रेडर्स", "buyer": "रवि", "goods": "चालीस बोरी चावल"},
     "ta-IN": {"name": "Tamil", "voice": "nila_ta_customer", "seller": "சர்மா டிரேடர்ஸ்", "buyer": "ரவி", "goods": "நாற்பது மூட்டை அரிசி"},
     "en-IN": {"name": "Indian English", "voice": "sanchita_en_recovery", "seller": "Sharma Traders", "buyer": "Ravi", "goods": "forty bags of rice"},
+    "te-IN": {"name": "Telugu", "voice": "bindu_te_customer", "seller": "శర్మ ట్రేడర్స్", "buyer": "రవి", "goods": "నలభై బస్తాల బియ్యం"},
+    "kn-IN": {"name": "Kannada", "voice": "sahana_kn_customer", "seller": "ಶರ್ಮಾ ಟ್ರೇಡರ್ಸ್", "buyer": "ರವಿ", "goods": "ನಲವತ್ತು ಮೂಟೆ ಅಕ್ಕಿ"},
+    "ml-IN": {"name": "Malayalam", "voice": "anagha_ml_companion", "seller": "ശർമ്മ ട്രേഡേഴ്സ്", "buyer": "രവി", "goods": "നാൽപ്പത് ചാക്ക് അരി"},
+    "mr-IN": {"name": "Marathi", "voice": "ritu_mr_insurance", "seller": "शर्मा ट्रेडर्स", "buyer": "रवी", "goods": "चाळीस पोती तांदूळ"},
+    "gu-IN": {"name": "Gujarati", "voice": "pooja_gu_customer", "seller": "શર્મા ટ્રેડર્સ", "buyer": "રવિ", "goods": "ચાળીસ ગૂણી ચોખા"},
+    "bn-IN": {"name": "Bengali", "voice": "roopa_bn_conversational", "seller": "শর্মা ট্রেডার্স", "buyer": "রবি", "goods": "চল্লিশ বস্তা চাল"},
+    "pa-IN": {"name": "Punjabi", "voice": "anand_pa_customer", "seller": "ਸ਼ਰਮਾ ਟ੍ਰੇਡਰਜ਼", "buyer": "ਰਵੀ", "goods": "ਚਾਲੀ ਬੋਰੀਆਂ ਚੌਲ"},
+    "od-IN": {"name": "Odia", "voice": "subhashree_or_customer", "seller": "ଶର୍ମା ଟ୍ରେଡର୍ସ", "buyer": "ରବି", "goods": "ଚାଳିଶ ବସ୍ତା ଚାଉଳ", "stt": "or-IN"},
 }
 
 
@@ -248,7 +256,7 @@ async def run_call(runner_args: SmallWebRTCRunnerArguments, body: dict, call_id:
         api_key=os.environ["SARVAM_API_KEY"],
         settings=SarvamRealtimeSTTService.Settings(
             model="saaras:v4",
-            language=code,
+            language=lang.get("stt", code),  # Odia has a different code for live listening
             stream_type="fast",
             silence_duration_ms=500,  # default 1000 feels slow; too low cuts people off mid-thought
         ),

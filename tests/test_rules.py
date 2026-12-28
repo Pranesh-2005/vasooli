@@ -64,6 +64,22 @@ def test_calling_again():
     assert may_call("promise", date(2026, 12, 25), SAT)
 
 
+def test_next_week_needs_the_word():
+    when = {"kind": "weekday_of_next_week", "weekday": "friday"}
+
+    def due(text):
+        c = Call(INV, date(2026, 12, 28))  # a Monday
+        say(c, "yes")
+        return say(c, "promise", text, amount=num(20000), when=when).due
+
+    for text in ("next Friday 20,000", "ஓகே, நெக்ஸ்ட் ஃப்ரைடே ₹20,000", "వచ్చే శుక్రవారం 20,000",
+                 "ಮುಂದಿನ ಶುಕ್ರವಾರ 20,000", "അടുത്ത വെള്ളിയാഴ്ച 20,000", "अगले शुक्रवार को 20,000"):
+        assert due(text) == date(2027, 1, 1), text
+    for text in ("Friday of next week, 20,000", "अगले हफ्ते शुक्रवार 20,000", "వచ్చే వారం శుక్రవారం 20,000",
+                 "அடுத்த வாரம் வெள்ளிக்கிழமை 20,000", "അടുത്ത ആഴ്ച വെള്ളിയാഴ്ച 20,000"):
+        assert due(text) == date(2027, 1, 8), text
+
+
 def test_dates():
     def d(kind, **k):
         return resolve_date({"kind": kind, **k}, SAT)

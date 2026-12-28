@@ -41,6 +41,10 @@ class Step:
     due: date | None = None
 
 
+# "week" as a word of its own. It hides inside "Friday" in Telugu, Kannada and Malayalam, hence the word start.
+WEEK = re.compile(r"(?:^|\s)(?:week|वीक|हफ्त|हफ़्त|सप्ताह|आठवड|અઠવાડિ|સપ્તાહ|সপ্তাহ|হপ্তা|ਹਫ਼ਤ|ਹਫਤ|ସପ୍ତାହ|வார|வீக்|వార|వీక్|ವಾರ|ವೀಕ್|ആഴ്ച|വീക്ക്)", re.I)
+
+
 def numbers_in(text: str) -> set[int]:
     """Numbers in a transcript, in any Indian script, with thousand/lakh readings of small ones."""
     found = set()
@@ -182,7 +186,10 @@ class Call:
 
     def _promise(self, h: Heard, heard_all: bool) -> Step:
         amount = resolve_amount(h.amount, h.text, self.invoice.amount)
-        due = resolve_date(h.when, self.today)
+        when = h.when
+        if when.get("kind") == "weekday_of_next_week" and not WEEK.search(h.text):
+            when = {**when, "kind": "weekday"}  # "next Friday" is the coming one unless they say "week"
+        due = resolve_date(when, self.today)
         if "unsure" in (h.amount.get("kind"), h.when.get("kind")):
             return Step("repeat")  # the two readers disagreed
         if h.amount.get("kind") == "number" and amount is None:

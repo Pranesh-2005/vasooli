@@ -33,7 +33,7 @@ amount.kind: none if no amount is said; full for the whole amount; half; number 
 amount.value: the figure in rupees as an integer (20 hazaar = 20000, 1.5 lakh = 150000), otherwise 0.
 when.kind:
 - none: no day said. vague: "soon", "some time", "let me see".
-- today, tomorrow, day_after_tomorrow. For a payment, Hindi "kal" is tomorrow and "parson" is day_after_tomorrow.
+- today, tomorrow, day_after_tomorrow. For a payment, a word that can mean either yesterday or tomorrow (Hindi, Punjabi and Bengali "kal") is tomorrow, and "parson" or "porshu" is day_after_tomorrow.
 - in_days: "in 10 days", "after two weeks" = 14; put the days in number.
 - weekday: "Friday", "this Friday", "next Friday", "coming Friday"; put it in weekday.
 - weekday_of_next_week: only when they say "Friday of next week" or "next week Friday".
@@ -58,8 +58,8 @@ CHECK = {
             "none": "No day is said",
             "vague": "Only something vague, like soon or later",
             "today": "Today",
-            "tomorrow": "Tomorrow (Hindi kal)",
-            "day_after_tomorrow": "The day after tomorrow (Hindi parson)",
+            "tomorrow": "Tomorrow (Hindi or Bengali kal)",
+            "day_after_tomorrow": "The day after tomorrow (parson, porshu)",
             "in_days": "After a number of days or weeks",
             "weekday": "A day of the week, such as Friday, next Friday or Friday of next week",
             "day_of_month": "A calendar date, such as the 5th or 5 January",

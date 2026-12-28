@@ -85,6 +85,42 @@ async def buyer_speech(http, code, voice, text):
     return pcm[loud[0] : loud[-1] + 1]  # exact speech, so delay is measured from the last sound
 
 
+async def connect(http, mic, request: dict, heard: dict, log: list):
+    """Call the bot. Keeps heard["last"] at the time it was last audible and collects its messages in `log`."""
+    pc = RTCPeerConnection()
+
+    @pc.on("track")
+    def on_track(track):
+        async def listen():
+            while True:
+                try:
+                    frame = await track.recv()
+                except Exception:
+                    return
+                if np.sqrt(np.mean(frame.to_ndarray().astype(float) ** 2)) > LOUD:
+                    heard["last"] = time.monotonic()
+
+        heard["task"] = asyncio.create_task(listen())
+
+    channel = pc.createDataChannel("chat")
+    channel.on("message", lambda m: log.append(json.loads(m)))
+    pc.addTrack(mic)
+    await pc.setLocalDescription(await pc.createOffer())
+    offer = {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type, "request_data": request}
+    async with http.post(f"{URL}/api/offer", json=offer) as r:
+        r.raise_for_status()
+        answer = await r.json()
+    await pc.setRemoteDescription(RTCSessionDescription(answer["sdp"], answer["type"]))
+
+    async def ping():
+        while True:
+            if channel.readyState == "open":
+                channel.send("ping")
+            await asyncio.sleep(1)
+
+    return pc, asyncio.create_task(ping())
+
+
 async def proof_text(http, code, row, visitor):
     """What Saaras hears in the saved proof clip."""
     async with http.get(f"{URL}/api/audio/{row['id']}", params={"visitor": visitor}) as r:
@@ -110,7 +146,7 @@ async def call(code, scenario):
     buyer, visitor = BUYER[code], os.environ.get("VISITOR") or str(uuid.uuid4())
     invoice = os.environ.get("INVOICE")  # set by invoice_check.py to call about an uploaded bill
     result, log, heard = {"language": code, "scenario": scenario}, [], {"last": 0.0}
-    mic, pc = Mic(), RTCPeerConnection()
+    mic = Mic()
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
         second = "dispute" if scenario == "dispute" else "promise"
         third = "reason" if scenario == "dispute" else "yes"
@@ -118,34 +154,8 @@ async def call(code, scenario):
             *(buyer_speech(http, code, buyer["voice"], buyer[k]) for k in ("hello", second, third))
         )
 
-        @pc.on("track")
-        def on_track(track):
-            async def listen():
-                while True:
-                    try:
-                        frame = await track.recv()
-                    except Exception:
-                        return
-                    if np.sqrt(np.mean(frame.to_ndarray().astype(float) ** 2)) > LOUD:
-                        heard["last"] = time.monotonic()
-
-            heard["task"] = asyncio.create_task(listen())
-
-        channel = pc.createDataChannel("chat")
-        channel.on("message", lambda m: log.append(json.loads(m)))
-        pc.addTrack(mic)
-        await pc.setLocalDescription(await pc.createOffer())
-        offer = {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type, "request_data": {"invoice": invoice} if invoice else {"language": code, "visitor": visitor}}
-        async with http.post(f"{URL}/api/offer", json=offer) as r:
-            r.raise_for_status()
-            answer = await r.json()
-        await pc.setRemoteDescription(RTCSessionDescription(answer["sdp"], answer["type"]))
-
-    async def ping():
-        while True:
-            if channel.readyState == "open":
-                channel.send("ping")
-            await asyncio.sleep(1)
+        request = {"invoice": invoice} if invoice else {"language": code, "visitor": visitor}
+        pc, pinger = await connect(http, mic, request, heard, log)
 
     async def bot_starts(after, limit=12):
         while heard["last"] <= after:
@@ -165,7 +175,6 @@ async def call(code, scenario):
             await asyncio.sleep(0.01)
         return mic.ended_at
 
-    pinger = asyncio.create_task(ping())
     try:
         await bot_starts(time.monotonic())
         await bot_quiet(1.8)

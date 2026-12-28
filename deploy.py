@@ -35,3 +35,13 @@ def web():
          "--ice-servers", "stun:stun.l.google.com:19302"],
         cwd="/app",
     )
+
+
+@app.function(
+    timeout=900,
+    secrets=[modal.Secret.from_name("vasooli-sarvam")],
+    volumes={"/app/data": modal.Volume.from_name("vasooli-data")},
+)
+def prefetch():
+    """Save the fixed sentences to the server's disk. Run after changing lines: modal run deploy.py::prefetch"""
+    subprocess.run(["python", "prefetch.py"], cwd="/app", check=True)
